@@ -283,6 +283,12 @@ export default function AdminPage() {
 
   // Edit state
   const [editingOrder, setEditingOrder] = useState<SavedOrder | null>(null);
+  // แก้ที่อยู่ตรงการ์ดเลย ไม่ต้องเปิดหน้าต่างแก้ออเดอร์ทั้งใบ
+  // ลูกค้าบางคนไม่ยอมกรอกเองสักที ร้านต้องพิมพ์ให้ ซึ่งเป็นงานที่เกิดบ่อยพอ
+  // จะให้ไปเปิดหน้าต่างที่มีทั้งรายการปลาและราคาเพื่อพิมพ์ที่อยู่ช่องเดียวมันเกินจำเป็น
+  const [addressDraftFor, setAddressDraftFor] = useState<string | null>(null);
+  const [addressDraft, setAddressDraft] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
   const [isEditingOrder, setIsEditingOrder] = useState(false);
   const [editCopySuccess, setEditCopySuccess] = useState(false);
   const [editItems, setEditItems] = useState<OrderItem[]>([]);
@@ -1510,6 +1516,44 @@ export default function AdminPage() {
     toast.success(`ลบบิล ${order.orderNumber || ''} แล้ว`);
   };
 
+  const saveOrderAddress = async (order: SavedOrder) => {
+    const address = addressDraft.trim();
+    if (!address) return;
+
+    setSavingAddress(true);
+    const { error } = await supabase
+      .from('orders')
+      .update({ customer_address: address })
+      .eq('id', order.id);
+
+    if (error) {
+      setSavingAddress(false);
+      toast.error('บันทึกที่อยู่ไม่สำเร็จ');
+      return;
+    }
+
+    // ลูกค้าที่ไม่เคยกรอกเองก็จะไม่มีที่อยู่ในประวัติ บิลหน้าต้องพิมพ์ใหม่ทุกครั้ง
+    // เติมให้ครั้งแรกครั้งเดียว ไม่ทับของเดิม — ที่อยู่ที่ลูกค้ากรอกเองต้องชนะเสมอ
+    if (order.customerId) {
+      const { data: c } = await supabase
+        .from('customers')
+        .select('address')
+        .eq('id', order.customerId)
+        .maybeSingle();
+
+      if (c && !c.address?.trim()) {
+        await supabase.from('customers').update({ address }).eq('id', order.customerId);
+      }
+    }
+
+    setAllOrders((prev) =>
+      prev.map((o) => (o.id === order.id ? { ...o, customerAddress: address } : o))
+    );
+    setSavingAddress(false);
+    setAddressDraftFor(null);
+    toast.success('บันทึกที่อยู่แล้ว');
+  };
+
   // Edit items helpers
   const openEditModal = (order: SavedOrder) => {
     setEditingOrder(order);
@@ -2270,10 +2314,65 @@ export default function AdminPage() {
                                 {order.customerPhone}
                               </a>
                             )}
-                            {order.customerAddress && (
-                              <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
-                                {order.customerAddress}
-                              </p>
+                            {addressDraftFor === order.id ? (
+                              <div className="mt-2 space-y-2">
+                                <Textarea
+                                  autoFocus
+                                  rows={3}
+                                  value={addressDraft}
+                                  onChange={(e) => setAddressDraft(e.target.value)}
+                                  placeholder="ชื่อผู้รับ / ที่อยู่ / ตำบล อำเภอ จังหวัด รหัสไปรษณีย์"
+                                  className="bg-background text-xs"
+                                />
+                                <div className="flex gap-2">
+                                  <Button
+                                    size="sm"
+                                    disabled={savingAddress || !addressDraft.trim()}
+                                    onClick={() => saveOrderAddress(order)}
+                                  >
+                                    {savingAddress ? (
+                                      <Loader2 className="size-3.5 animate-spin" />
+                                    ) : (
+                                      <Save className="size-3.5" />
+                                    )}
+                                    บันทึก
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setAddressDraftFor(null)}
+                                  >
+                                    ยกเลิก
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : order.customerAddress ? (
+                              <button
+                                type="button"
+                                className="hover:bg-background/60 -mx-1 mt-0.5 block w-full rounded px-1 text-left"
+                                onClick={() => {
+                                  setAddressDraft(order.customerAddress || '');
+                                  setAddressDraftFor(order.id);
+                                }}
+                              >
+                                <span className="text-muted-foreground text-xs leading-relaxed">
+                                  {order.customerAddress}
+                                </span>
+                              </button>
+                            ) : (
+                              /* ไม่มีที่อยู่แล้วไม่ขึ้นอะไรเลย ร้านต้องเดาเองว่าเพิ่มได้ตรงไหน
+                                 ทั้งที่เป็นสิ่งเดียวที่ขวางไม่ให้ส่งของใบนี้ */
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="mt-1.5 h-7 px-2 text-xs"
+                                onClick={() => {
+                                  setAddressDraft('');
+                                  setAddressDraftFor(order.id);
+                                }}
+                              >
+                                <MapPinOff className="size-3" /> เพิ่มที่อยู่
+                              </Button>
                             )}
                             {(order.customerPhone || order.customerAddress) && (
                               <Button

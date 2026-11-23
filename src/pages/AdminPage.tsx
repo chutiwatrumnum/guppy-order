@@ -177,6 +177,34 @@ const shortDate = (iso: string) =>
 // ต้องตรงกับ interval ใน merge_orders ไม่งั้นปุ่มขึ้นแต่กดแล้วฐานข้อมูลไม่ยอม
 const MERGE_WINDOW_DAYS = 7;
 
+/**
+ * บัญชี LINE ที่เคยทักมาหา OA — รายชื่อให้ร้านเลือกตอนผูกเข้ากับบิล
+ *
+ * ไม่ใช่ลูกค้า: คนที่ทักมาถามเฉย ๆ ไม่เคยซื้อก็อยู่ในนี้
+ * และคนที่ซื้อแต่ไม่เคยทักก็ไม่อยู่ เพราะ LINE ไม่ให้ดึงรายชื่อเพื่อนย้อนหลัง
+ */
+type LineContact = {
+  lineUserId: string;
+  displayName: string | null;
+  pictureUrl: string | null;
+  lastMessageAt: string;
+};
+
+/**
+ * "5 นาทีที่แล้ว" — ใช้ตอนเรียงบัญชี LINE ให้ร้านเลือก
+ *
+ * วันที่เต็มอ่านแล้วต้องคิดต่อว่านานแค่ไหน ซึ่งคือสิ่งเดียวที่ร้านอยากรู้ตรงนี้
+ * (ร้านกำลังเปิดแชทคนนั้นค้างอยู่ คนที่ทักมาเมื่อกี้คือคนที่ใช่)
+ */
+const sinceText = (iso: string) => {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return 'เมื่อสักครู่';
+  if (mins < 60) return `${mins} นาทีที่แล้ว`;
+  if (mins < 1440) return `${Math.floor(mins / 60)} ชม. ที่แล้ว`;
+  const days = Math.floor(mins / 1440);
+  return days < 30 ? `${days} วันที่แล้ว` : shortDate(iso);
+};
+
 /** ผลจาก merge_orders — ตัวเลขชุดเดียวกันทั้งตอนดูก่อนกดและตอนบันทึกจริง */
 type MergeResult = {
   ok: boolean;
@@ -249,6 +277,12 @@ export default function AdminPage() {
   const [missingAddressOnly, setMissingAddressOnly] = useState(false);
   const [orderToDelete, setOrderToDelete] = useState<SavedOrder | null>(null);
   const [orderToUnlink, setOrderToUnlink] = useState<SavedOrder | null>(null);
+  // ผูกบัญชี LINE ให้บิลเอง โดยเลือกจากคนที่เคยทักมาหา OA
+  const [orderToBind, setOrderToBind] = useState<SavedOrder | null>(null);
+  const [contacts, setContacts] = useState<LineContact[]>([]);
+  const [contactSearch, setContactSearch] = useState('');
+  const [loadingContacts, setLoadingContacts] = useState(false);
+  const [bindingId, setBindingId] = useState<string | null>(null);
   // ปุ่มส่งเลขพัสดุซ้ำของบิลไหนกำลังทำงานอยู่
   const [addingBoxFor, setAddingBoxFor] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -486,6 +520,76 @@ export default function AdminPage() {
     );
     setOrderToUnlink(null);
     toast.success('ปลดการผูกแล้ว', { description: 'คนถัดไปที่เปิดลิงก์จะผูกกับบิลนี้แทน' });
+  };
+
+  // ── ผูกบัญชี LINE ให้บิลเอง ──────────────────────────────────────
+  //
+  // บิลผูกบัญชีตอนลูกค้าเปิดลิงก์ใบสรุปในแอป LINE ซึ่งผูกผิดบัญชีได้ง่าย
+  // ลูกค้าที่มีไลน์สองบัญชี เปิดลิงก์ด้วยอันหนึ่ง ทักแชทด้วยอีกอัน บิลก็ผูกกับอันที่ไม่ได้แอด OA
+  // แจ้งเตือนทุกอย่างหายเงียบ เพราะ LINE ตอบว่าสำเร็จให้ push ที่ส่งหาคนที่ไม่ได้เป็นเพื่อน
+  //
+  // ของเดิมแก้ได้ทางเดียวคือปลดการผูกแล้วให้ลูกค้าเปิดลิงก์ใหม่ = ต้องไปรบกวนลูกค้า
+  // ทั้งที่ร้านเปิดแชทคนนั้นค้างอยู่แล้ว บอทจึงเก็บ id ของทุกคนที่ทักมาไว้ให้เลือกตรงนี้
+  const openBindDialog = async (order: SavedOrder) => {
+    setOrderToBind(order);
+    setContactSearch('');
+    setLoadingContacts(true);
+
+    const { data, error } = await supabase
+      .from('line_contacts')
+      .select('line_user_id, display_name, picture_url, last_message_at')
+      .order('last_message_at', { ascending: false })
+      .limit(100);
+
+    setLoadingContacts(false);
+    if (error) {
+      toast.error('โหลดรายชื่อไม่สำเร็จ');
+      return;
+    }
+    setContacts(
+      (data ?? []).map((c) => ({
+        lineUserId: c.line_user_id,
+        displayName: c.display_name,
+        pictureUrl: c.picture_url,
+        lastMessageAt: c.last_message_at,
+      }))
+    );
+  };
+
+  const bindLine = async (contact: LineContact) => {
+    const order = orderToBind;
+    if (!order) return;
+
+    setBindingId(contact.lineUserId);
+    const { data, error } = await supabase.rpc('bind_order_line_user', {
+      p_order_id: order.id,
+      p_line_user_id: contact.lineUserId,
+    });
+    setBindingId(null);
+
+    if (error || !data?.ok) {
+      toast.error('ผูกไม่สำเร็จ', {
+        description: data?.reason === 'already_linked' ? 'บิลนี้ผูกกับบัญชีนี้อยู่แล้ว' : undefined,
+      });
+      return;
+    }
+
+    setAllOrders((prev) =>
+      prev.map((o) =>
+        o.id === order.id
+          ? { ...o, lineUserId: contact.lineUserId, lineDisplayName: contact.displayName }
+          : o
+      )
+    );
+    setOrderToBind(null);
+
+    // ผูกสำเร็จแล้วจริง แต่แถวติดตามพัสดุอาจย้ายตามไม่ได้ถ้าเลขถูกบิลอื่นถือไว้
+    // บอกไปตรง ๆ ดีกว่าให้ร้านคิดว่าจบแล้ว แล้วมารู้ตอนลูกค้าไม่ได้ข่าวอีกรอบ
+    toast.success(`ผูกกับ ${contact.displayName || 'บัญชี LINE'} แล้ว`, {
+      description: data.tracking_stuck
+        ? 'แต่เลขพัสดุยังถูกบิลอื่นถือไว้ — แจ้งเตือนพัสดุจะยังไม่ไปหาบัญชีนี้'
+        : 'กด "แจ้งลูกค้า" ได้เลย',
+    });
   };
 
   // ช่วงเวลาเดียวกับที่ loadAllOrders ใช้ เพื่อให้ยอดเคลมกับยอดขายพูดถึงช่วงเดียวกัน
@@ -2295,17 +2399,38 @@ export default function AdminPage() {
                                 )}
                               </p>
                             )}
-                            {/* ผูกผิดคนได้ง่าย — แค่ร้านเปิดลิงก์เองเพื่อเช็คก่อนส่ง
-                                บิลก็ผูกกับ LINE ร้านไปแล้ว ต้องมีทางปลด */}
-                            {order.lineUserId && (
-                              <button
-                                type="button"
-                                className="text-muted-foreground hover:text-destructive mt-0.5 text-xs underline underline-offset-2"
-                                onClick={() => setOrderToUnlink(order)}
-                              >
-                                ปลดการผูก LINE
-                              </button>
-                            )}
+                            {/* ผูกผิดคนได้ง่าย — ร้านเปิดลิงก์เองเพื่อเช็คก่อนส่ง หรือลูกค้ามีไลน์
+                                สองบัญชี เปิดลิงก์ด้วยอันหนึ่งแล้วทักแชทด้วยอีกอัน
+                                ต้องมีทั้งทางปลด และทางเลือกบัญชีที่ถูกเองโดยไม่ต้องรบกวนลูกค้า */}
+                            <div className="mt-0.5 flex items-center gap-2 text-xs">
+                              {order.lineUserId ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="text-muted-foreground hover:text-primary underline underline-offset-2"
+                                    onClick={() => openBindDialog(order)}
+                                  >
+                                    เปลี่ยนบัญชี LINE
+                                  </button>
+                                  <span className="text-muted-foreground/40">·</span>
+                                  <button
+                                    type="button"
+                                    className="text-muted-foreground hover:text-destructive underline underline-offset-2"
+                                    onClick={() => setOrderToUnlink(order)}
+                                  >
+                                    ปลดการผูก
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="text-muted-foreground hover:text-primary underline underline-offset-2"
+                                  onClick={() => openBindDialog(order)}
+                                >
+                                  ผูก LINE
+                                </button>
+                              )}
+                            </div>
                             {order.customerPhone && (
                               <a
                                 href={`tel:${order.customerPhone.replace(/[^\d+]/g, '')}`}
@@ -3217,6 +3342,94 @@ export default function AdminPage() {
               บันทึกเคลม
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ───────── ผูกบัญชี LINE ให้บิล ───────── */}
+      <Dialog open={!!orderToBind} onOpenChange={(open) => !open && setOrderToBind(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>ผูกบัญชี LINE</DialogTitle>
+            <DialogDescription>
+              เลือกจากคนที่เคยทักมาหาร้าน — บัญชีที่เลือกจะได้รับแจ้งเตือนของบิลนี้
+            </DialogDescription>
+          </DialogHeader>
+
+          {orderToBind && (
+            <div className="bg-muted/50 space-y-1 rounded-lg px-3 py-2.5 text-sm">
+              <p className="text-primary font-medium">{orderToBind.orderNumber}</p>
+              <p className="text-muted-foreground text-xs">
+                {orderToBind.lineUserId
+                  ? `ตอนนี้ผูกกับ ${orderToBind.lineDisplayName || 'บัญชี LINE ที่ไม่ทราบชื่อ'}`
+                  : 'ยังไม่ได้ผูกกับบัญชีไหน'}
+              </p>
+            </div>
+          )}
+
+          <SearchInput
+            value={contactSearch}
+            onChange={setContactSearch}
+            placeholder="ค้นหาชื่อ LINE…"
+          />
+
+          {loadingContacts ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="text-muted-foreground size-5 animate-spin" />
+            </div>
+          ) : contacts.length === 0 ? (
+            /* ตารางเริ่มจากว่าง และเติมย้อนหลังไม่ได้ — LINE ไม่ให้ดึงรายชื่อเพื่อน
+               ต้องบอกให้ชัดว่ารออะไรอยู่ ไม่ใช่ปล่อยให้คิดว่าระบบพัง */
+            <p className="text-muted-foreground py-6 text-center text-sm">
+              ยังไม่มีใครทักเข้ามาหลังเปิดระบบนี้
+              <br />
+              <span className="text-xs">ให้ลูกค้าทักมาสักข้อความ แล้วชื่อจะขึ้นที่นี่เอง</span>
+            </p>
+          ) : (
+            <div className="-mx-1 max-h-72 space-y-1 overflow-y-auto px-1">
+              {contacts
+                .filter((c) =>
+                  (c.displayName || '').toLowerCase().includes(contactSearch.trim().toLowerCase())
+                )
+                .map((c) => {
+                  const current = c.lineUserId === orderToBind?.lineUserId;
+                  return (
+                    <button
+                      key={c.lineUserId}
+                      type="button"
+                      disabled={current || !!bindingId}
+                      onClick={() => bindLine(c)}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left',
+                        current ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                      )}
+                    >
+                      {c.pictureUrl ? (
+                        <img
+                          src={c.pictureUrl}
+                          alt=""
+                          className="size-8 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="bg-muted size-8 shrink-0 rounded-full" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">
+                          {c.displayName || 'ไม่ทราบชื่อ'}
+                        </span>
+                        <span className="text-muted-foreground block text-xs">
+                          ทักมา {sinceText(c.lastMessageAt)}
+                        </span>
+                      </span>
+                      {current ? (
+                        <Check className="text-primary size-4 shrink-0" />
+                      ) : bindingId === c.lineUserId ? (
+                        <Loader2 className="text-muted-foreground size-4 shrink-0 animate-spin" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

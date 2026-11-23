@@ -14,7 +14,12 @@ import { toast } from 'sonner';
 
 import { supabase } from '@/lib/supabase';
 import PromptPayQR from '@/components/PromptPayQR';
-import { closeLiffWindow, getLineProfile } from '@/utils/liff';
+import {
+  closeLiffWindow,
+  getLineFriendship,
+  getLineProfile,
+  OA_ADD_FRIEND_URL,
+} from '@/utils/liff';
 import { normalizeThaiPhone, validateShippingContact } from '@/utils/address';
 import { cn } from '@/lib/utils';
 import { FARM } from '@/config/farm';
@@ -134,6 +139,8 @@ export default function PublicOrderPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [linkedToLine, setLinkedToLine] = useState(false);
+  // ผูกบัญชีแล้วแต่ยังไม่ได้แอดร้าน = แจ้งเตือนทุกอย่างจะหายเงียบ
+  const [needsFriend, setNeedsFriend] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState<string | null>(null);
   // กด "เสร็จสิ้น" นอกแอปไลน์ — ปิดแท็บให้ไม่ได้ เลยสลับไปหน้าจบแทน
@@ -198,6 +205,15 @@ export default function PublicOrderPage() {
         // แสดงชื่อที่เพิ่งส่งไปเลย ไม่ต้องรอโหลดใบสรุปใหม่
         if (profile.displayName) setLineName(profile.displayName);
 
+        // บิลเพิ่งผูกกับบัญชีนี้ — ต้องรู้ตรงนี้เลยว่า push ถึงเขาได้จริงไหม
+        // เปิด LIFF ไม่ต้องเป็นเพื่อนก็เปิดได้ บิลจึงผูกกับบัญชีที่ส่งไม่ถึงได้
+        // แล้วทุกฝ่ายเข้าใจว่าเรียบร้อยดี จนลูกค้าทักมาถามเองว่าของอยู่ไหน
+        //
+        // ไม่ await — คำตอบจะมาช้าหรือไม่มาก็ไม่ควรถ่วงใบสรุปทั้งหน้า
+        getLineFriendship().then((isFriend) => {
+          if (active && isFriend === false) setNeedsFriend(true);
+        });
+
         // ตอนผูกบัญชี ฝั่ง DB อาจเติมชื่อ/เบอร์/ที่อยู่จากครั้งก่อนลงบิลให้
         // ต้องอ่านซ้ำ ไม่งั้นฟอร์มยังว่างทั้งที่ข้อมูลเข้าไปแล้ว
         const { data: refreshed } = await supabase.rpc('get_public_order', { p_token: token });
@@ -228,6 +244,22 @@ export default function PublicOrderPage() {
       active = false;
     };
   }, [token]);
+
+  // กดเพิ่มเพื่อนแล้วกลับมา แถบต้องหายเอง ไม่ใช่ค้างอยู่จนกว่าจะปิดเปิดใหม่
+  // ไม่งั้นลูกค้าที่ทำตามแล้วยังเห็นคำเตือนเดิม จะคิดว่ากดไม่ติดแล้วกดซ้ำไปเรื่อย ๆ
+  useEffect(() => {
+    if (!needsFriend) return;
+
+    const recheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      getLineFriendship().then((isFriend) => {
+        if (isFriend === true) setNeedsFriend(false);
+      });
+    };
+
+    document.addEventListener('visibilitychange', recheck);
+    return () => document.removeEventListener('visibilitychange', recheck);
+  }, [needsFriend]);
 
   // แก้ช่องไหนก็ตาม = ยังไม่ได้บันทึกของใหม่
   // ถ้าปล่อยให้ปุ่มค้างว่า "บันทึกแล้ว" ลูกค้าที่แก้ที่อยู่จะเชื่อว่าส่งไปแล้ว
@@ -859,6 +891,27 @@ export default function PublicOrderPage() {
             )}
           </CardContent>
         </Card>
+
+        {/* ยังไม่ได้แอดร้าน — วางไว้ใต้หัวใบสรุปเลย เพราะทุกอย่างที่เหลือบนหน้านี้
+            (ยืนยันรับเงิน · สถานะพัสดุ) ส่งถึงเขาไม่ได้จนกว่าจะกดปุ่มนี้ */}
+        {needsFriend && (
+          <Card className="border-warning/30 bg-warning/5">
+            <CardContent className="space-y-3">
+              <div className="flex items-start gap-2">
+                <MessageCircle className="text-warning mt-0.5 size-5 shrink-0" />
+                <div>
+                  <p className="text-sm font-medium">ยังไม่ได้เพิ่มร้านเป็นเพื่อน</p>
+                  <p className="text-muted-foreground mt-0.5 text-xs">
+                    แจ้งเตือนสถานะพัสดุและการยืนยันรับเงินจะส่งไปไม่ถึงครับ
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" className="w-full">
+                <a href={OA_ADD_FRIEND_URL}>เพิ่ม {FARM.name} เป็นเพื่อน</a>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* รายการ */}
         <Card>

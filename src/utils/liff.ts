@@ -56,6 +56,42 @@ export async function getLineProfile(): Promise<LineProfile | null> {
 
 
 /**
+ * ลิงก์เพิ่มร้านเป็นเพื่อน
+ *
+ * basic id ของ OA ไม่ใช่ความลับเหมือน LIFF_ID — ใครเปิดโปรไฟล์ร้านในไลน์ก็เห็น
+ * ไม่ได้ใช้ FARM.lineUrl เพราะช่องนั้นเป็นลิงก์การตลาดของหน้า /farm
+ * เติมเข้าไปแล้วปุ่มจะโผล่ที่หน้านั้นด้วย ซึ่งเป็นคนละเรื่องกับตรงนี้
+ */
+export const OA_ADD_FRIEND_URL = 'https://line.me/R/ti/p/@062hefzm';
+
+/**
+ * คนที่เปิดหน้านี้อยู่ แอดร้านเป็นเพื่อนหรือยัง
+ *
+ * เปิด LIFF ไม่ต้องเป็นเพื่อนก็เปิดได้ แต่ push ต้องเป็นเพื่อน
+ * บิลจึงผูกกับบัญชีที่ส่งข้อความไปไม่ถึงได้ โดยที่ไม่มีใครรู้ตัวเลยสักฝั่ง
+ * เพราะ LINE ตอบ 200 ให้ push ที่ส่งหาคนที่ไม่ได้เป็นเพื่อน แล้วทิ้งข้อความนั้นเงียบ ๆ
+ * (บิล B20261122-0624 — ร้านกดแจ้งสองรอบ ลูกค้าไม่ได้อะไรสักข้อความแล้วมาถามเองในแชท)
+ *
+ * null = ถามไม่ได้ (เปิดนอกแอป LINE หรือ LIFF channel ยังไม่ได้ลิงก์กับ OA)
+ * ต้องแยกจาก false ให้ขาด — ขึ้นแถบ "ยังไม่ได้แอด" ใส่คนที่แอดแล้ว
+ * คือหน้าเว็บโกหกใส่ลูกค้า ซึ่งแย่กว่าไม่เตือนอะไรเลย
+ */
+export async function getLineFriendship(): Promise<boolean | null> {
+  try {
+    const liff = await ensureLiffInit();
+
+    if (!liff.isInClient()) return null;
+    if (!liff.isLoggedIn()) return null;
+
+    const { friendFlag } = await liff.getFriendship();
+    return friendFlag;
+  } catch (err) {
+    console.warn('LIFF getFriendship failed:', err);
+    return null;
+  }
+}
+
+/**
  * ปิดหน้าต่าง LIFF กลับไปที่แชท — คืน false ถ้าปิดให้ไม่ได้
  *
  * เปิดในเบราว์เซอร์ธรรมดาปิดแท็บแทนลูกค้าไม่ได้ (window.close ใช้ได้เฉพาะแท็บที่สคริปต์เปิดเอง)

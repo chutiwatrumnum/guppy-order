@@ -14,6 +14,7 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const AdminPage = lazy(() => import('@/pages/AdminPage'));
 const CustomersPage = lazy(() => import('@/pages/CustomersPage'));
 const AccountingPage = lazy(() => import('@/pages/AccountingPage'));
+const StatsPage = lazy(() => import('@/pages/StatsPage'));
 const PublicOrderPage = lazy(() => import('@/pages/PublicOrderPage'));
 const FarmPage = lazy(() => import('@/pages/FarmPage'));
 
@@ -80,6 +81,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <AccountingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/stats"
+            element={
+              <ProtectedRoute>
+                <StatsPage />
               </ProtectedRoute>
             }
           />

@@ -8,6 +8,19 @@ export const calculateItemTotal = (item: OrderItem): number => {
   return Math.max(0, subtotal - discount);
 };
 
+/**
+ * จำนวนปลาจริงของรายการหนึ่ง — คู่ = 2 ตัว ชุด = 3 ตัว อาหารไม่นับ
+ *
+ * สูตรนี้เดิมเขียนซ้ำอยู่ในหน้าขายสองที่ พอหน้าสถิติต้องใช้ด้วยก็จะเป็นที่สาม
+ * ตัวเลขที่เอาไปตัดสินว่าสั่งปลาเท่าไหร่ ห้ามเพี้ยนจากที่หน้าขายนับไว้
+ */
+export const countFish = (item: OrderItem): number => {
+  if (item.kind === 'food') return 0;
+  if (item.type === 'piece') return item.quantity;
+  if (item.type === 'pair') return item.quantity * 2;
+  return item.quantity * 3;
+};
+
 // Get gender label
 export const getGenderLabel = (gender: 'male' | 'female' | 'mixed'): string => {
   switch (gender) {

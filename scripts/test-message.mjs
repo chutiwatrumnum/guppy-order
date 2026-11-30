@@ -49,7 +49,7 @@ has('ยอดรวมทั้งสิ้น', msg, '🔥 ยอดรวม�
 
 console.log('\n── รายการและลิงก์ยังอยู่ครบ');
 has('เลขบิลบนหัวข้อความ', msg, '🐠 ใบสรุปออเดอร์ GP-260906-001');
-has('รายการปลา', msg, '• Full Red Albino 1 คู่');
+has('รายการปลา มีราคาต่อท้าย', msg, '• Full Red Albino 1 คู่ = 200.-');
 has('ลิงก์ใบสรุป', msg, 'https://liff.line.me/x/o/tok');
 
 console.log('\n── ไม่มีส่วนลดก็ไม่ต้องมีบรรทัดส่วนลด');
@@ -76,8 +76,23 @@ const mixed = buildOrderLinkMessage({
   total: 400,
   url: 'u',
 });
-has('ปลาแถมขึ้นในรายการ', mixed, '• Koi ♂ 3 ตัว (แถม 1)');
-has('อาหารแยกหน่วยเป็นชิ้น', mixed, '• 🍤 อาหารลูกปลา 1 ชิ้น');
+// แถมบางส่วน: ราคาต้องเป็นของเฉพาะตัวที่จ่าย ไม่ใช่ทั้ง 3 ตัว
+has('ปลาแถมบางส่วนบอกว่าจ่ายกี่ตัว', mixed, '• Koi ♂ 3 ตัว (ซื้อ 2 + แถม 1) = 200.-');
+has('อาหารแยกหน่วยเป็นชิ้น', mixed, '• 🍤 อาหารลูกปลา 1 ชิ้น = 120.-');
+
+// แถมล้วนต้องไม่ขึ้น "0.-" ซึ่งอ่านเหมือนร้านลืมใส่ราคา
+const allFree = buildOrderLinkMessage({
+  orderNumber: 'GP-5',
+  items: [
+    { id: '1', breedId: 'b1', breedName: 'Metallic blue', type: 'piece', quantity: 1, price: 80, gender: 'male', freeQty: 1 },
+  ],
+  totalFish: 1,
+  shippingFee: 0,
+  total: 0,
+  url: 'u',
+});
+has('ของแถมล้วนไม่ขึ้นราคา 0', allFree, '• 🎁 Metallic blue ♂ 1 ตัว = แถมฟรีทั้งหมด');
+check('ของแถมล้วนไม่มี 0.- หลุดมา', allFree.includes('0.-'), false);
 has('ค่าปลาหักของแถมแล้ว', mixed, '💰 ค่าปลา: 320 บาท');
 
 console.log('\n── ข้อความจัดส่ง (บอท push)');

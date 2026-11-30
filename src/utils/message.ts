@@ -129,8 +129,25 @@ export const buildOrderLinkMessage = ({
     const isFood = item.kind === 'food';
     const typeLabel = isFood ? 'ชิ้น' : (item.type === 'piece' ? 'ตัว' : item.type === 'pair' ? 'คู่' : 'ชุด');
     const genderLabel = isFood ? '' : (item.gender === 'male' ? '♂' : item.gender === 'female' ? '♀' : '');
-    const free = item.freeQty ? ` (แถม ${item.freeQty})` : '';
-    lines.push(`• ${isFood ? '🍤 ' : ''}${item.breedName}${genderLabel ? ' ' + genderLabel : ''} ${item.quantity} ${typeLabel}${free}`);
+
+    // ราคาต่อรายการ — คำนวณชุดเดียวกับ buildOrderMessage เพื่อให้บวกได้ถึง "ค่าปลา" ข้างล่างพอดี
+    // เดิมมีแต่ชื่อกับจำนวน ลูกค้าเลยตรวจยอดรวมเองไม่ได้ ต้องเปิดลิงก์ถึงจะเห็นว่าอะไรเท่าไหร่
+    const allFree = !!item.freeQty && item.freeQty >= item.quantity;
+    const paidQty = item.quantity - (item.freeQty || 0);
+
+    // ของแถมล้วนขึ้น "0.-" จะอ่านเหมือนร้านลืมใส่ราคา ใช้คำเดียวกับข้อความเต็ม
+    const amount = allFree ? 'แถมฟรีทั้งหมด' : `${calculateItemTotal(item).toLocaleString()}.-`;
+
+    // แถมบางส่วนต้องบอกว่าจ่ายกี่ตัว ไม่งั้นราคากับจำนวนที่เห็นจะดูไม่สัมพันธ์กัน
+    const qty =
+      item.freeQty && !allFree
+        ? `${item.quantity} ${typeLabel} (ซื้อ ${paidQty} + แถม ${item.freeQty})`
+        : `${item.quantity} ${typeLabel}`;
+
+    lines.push(
+      `• ${allFree ? '🎁 ' : ''}${isFood ? '🍤 ' : ''}` +
+        `${item.breedName}${genderLabel ? ' ' + genderLabel : ''} ${qty} = ${amount}`
+    );
   });
 
   // สรุปยอดชุดเดียวกับข้อความเต็ม (buildOrderMessage) — คำและอิโมจิต้องตรงกัน

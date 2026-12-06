@@ -1748,7 +1748,12 @@ export default function AdminPage() {
   const byPayment =
     paymentFilter === 'all'
       ? allOrders
-      : allOrders.filter((o) => (o.paymentStatus || 'unpaid') === paymentFilter);
+      : // บิลที่ยกเลิกไม่ค้างเงินใคร ไม่ควรโผล่ตอนกรองหา "ยังไม่จ่าย"
+        // ใบที่ถูกรวมถูกตั้งเป็น unpaid หลังย้ายเงินออกไปแล้ว ปล่อยไว้จะกลายเป็นรายการให้ไล่เก็บ
+        // (ยอดค้างชำระด้านบนกรองออกอยู่แล้ว ตัวกรองนี้ตกหล่นไปตัวเดียว)
+        allOrders.filter(
+          (o) => o.status !== 'cancelled' && (o.paymentStatus || 'unpaid') === paymentFilter
+        );
 
   const byShipping =
     shipFilter === 'all' ? byPayment : byPayment.filter((o) => o.status === shipFilter);
@@ -2089,6 +2094,7 @@ export default function AdminPage() {
                   const orderProfit = (order.totalAmount || 0) - orderCost - (actualShipping || 0);
                   const payMeta = PAYMENT_META[(order.paymentStatus || 'unpaid') as PaymentStatus];
                   const statusMeta = STATUS_META[(order.status || 'pending') as OrderStatus];
+                  const cancelled = order.status === 'cancelled';
 
                   return (
                     <Card key={order.id} className="gap-0 py-0">
@@ -2112,12 +2118,17 @@ export default function AdminPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant={payMeta.variant}>
-                            {payMeta.label}
-                            {order.paymentStatus === 'deposit' &&
-                              (order.paidAmount || 0) > 0 &&
-                              ` ฿${(order.paidAmount || 0).toLocaleString()}`}
-                          </Badge>
+                          {/* บิลที่ยกเลิกไม่มีอะไรให้เก็บ ป้าย "ยังไม่จ่าย" บนนั้นอ่านเหมือนลูกค้ายังค้างเงิน
+                              เกิดกับบิลที่ถูกรวมทุกใบ เพราะ merge_orders ย้ายเงินไปบิลปลายทางแล้ว
+                              ตั้งใบเดิมเป็น unpaid ยอด 0 — ไม่มีใครค้างอะไรทั้งนั้น */}
+                          {!cancelled && (
+                            <Badge variant={payMeta.variant}>
+                              {payMeta.label}
+                              {order.paymentStatus === 'deposit' &&
+                                (order.paidAmount || 0) > 0 &&
+                                ` ฿${(order.paidAmount || 0).toLocaleString()}`}
+                            </Badge>
+                          )}
                           <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
                           {orderSlips[order.id] && (
                             <Button
@@ -2133,20 +2144,24 @@ export default function AdminPage() {
                         </div>
 
                         {/* สถานะ — แก้ได้ทันที */}
-                        <div className="grid grid-cols-2 gap-2">
-                          <Select
-                            value={order.paymentStatus || 'unpaid'}
-                            onValueChange={(v) => setPaymentStatus(order, v as PaymentStatus)}
-                          >
-                            <SelectTrigger size="sm" className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="unpaid">⏳ ยังไม่จ่าย</SelectItem>
-                              <SelectItem value="deposit">💵 มัดจำ</SelectItem>
-                              <SelectItem value="paid">💰 จ่ายแล้ว</SelectItem>
-                            </SelectContent>
-                          </Select>
+                        <div className={cn('grid gap-2', cancelled ? 'grid-cols-1' : 'grid-cols-2')}>
+                          {/* ยกเลิกแล้วก็ไม่มีสถานะการจ่ายให้ตั้ง — เหลือไว้แต่ช่องสถานะบิล
+                              เผื่อร้านอยากย้อนการยกเลิก แล้วช่องนี้ค่อยกลับมาเอง */}
+                          {!cancelled && (
+                            <Select
+                              value={order.paymentStatus || 'unpaid'}
+                              onValueChange={(v) => setPaymentStatus(order, v as PaymentStatus)}
+                            >
+                              <SelectTrigger size="sm" className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="unpaid">⏳ ยังไม่จ่าย</SelectItem>
+                                <SelectItem value="deposit">💵 มัดจำ</SelectItem>
+                                <SelectItem value="paid">💰 จ่ายแล้ว</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          )}
                           <Select
                             value={order.status || 'pending'}
                             onValueChange={(v) => setOrderStatus(order, v as OrderStatus)}

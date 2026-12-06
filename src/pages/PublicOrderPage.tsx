@@ -863,9 +863,14 @@ export default function PublicOrderPage() {
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {/* สถานะกลางระหว่างรอชำระกับชำระแล้ว — ขึ้นแทนป้าย "รอชำระเงิน" ไปเลย
                   สองป้ายพร้อมกันอ่านแล้วขัดกันเอง ทั้งที่พูดเรื่องเดียวกัน */}
-              <Badge variant={slipPending ? 'soft' : payment.variant}>
-                {slipPending ? 'ได้รับสลิปแล้ว · รอตรวจสอบ' : payment.text}
-              </Badge>
+              {/* ยกเลิกแล้วไม่มีอะไรต้องจ่าย ป้าย "ยังไม่จ่าย" คู่กับป้าย "ยกเลิก" อ่านแล้วขัดกันเอง
+                  และชวนให้ลูกค้าที่เปิดลิงก์เก่าโอนเงินเข้าบิลที่ถูกรวมไปแล้ว
+                  (การ์ดชำระเงินซ่อนไว้อยู่แล้วข้างล่าง ป้ายนี้ตกหล่นไปอันเดียว) */}
+              {order.status !== 'cancelled' && (
+                <Badge variant={slipPending ? 'soft' : payment.variant}>
+                  {slipPending ? 'ได้รับสลิปแล้ว · รอตรวจสอบ' : payment.text}
+                </Badge>
+              )}
               <Badge variant={status.variant}>{status.text}</Badge>
             </div>
             {/* บิลเดียวอาจแยกส่งหลายกล่อง ติดเลขกำกับไว้เฉพาะตอนมีมากกว่าหนึ่ง

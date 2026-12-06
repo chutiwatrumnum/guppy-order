@@ -862,8 +862,9 @@ export default function PublicOrderPage() {
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {/* สถานะกลางระหว่างรอชำระกับชำระแล้ว — ขึ้นแทนป้าย "รอชำระเงิน" ไปเลย
-                  สองป้ายพร้อมกันอ่านแล้วขัดกันเอง ทั้งที่พูดเรื่องเดียวกัน */}
-              {/* ยกเลิกแล้วไม่มีอะไรต้องจ่าย ป้าย "ยังไม่จ่าย" คู่กับป้าย "ยกเลิก" อ่านแล้วขัดกันเอง
+                  สองป้ายพร้อมกันอ่านแล้วขัดกันเอง ทั้งที่พูดเรื่องเดียวกัน
+
+                  ยกเลิกแล้วก็ไม่มีอะไรต้องจ่าย ป้ายนี้คู่กับป้าย "ยกเลิก" ก็ขัดกันเหมือนกัน
                   และชวนให้ลูกค้าที่เปิดลิงก์เก่าโอนเงินเข้าบิลที่ถูกรวมไปแล้ว
                   (การ์ดชำระเงินซ่อนไว้อยู่แล้วข้างล่าง ป้ายนี้ตกหล่นไปอันเดียว) */}
               {order.status !== 'cancelled' && (
@@ -923,28 +924,41 @@ export default function PublicOrderPage() {
           <CardContent>
             <p className="text-muted-foreground mb-3 text-sm font-medium">รายการ</p>
             <div className="space-y-2.5">
-              {order.items?.map((item, i) => (
-                <div key={i} className="flex items-start justify-between gap-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="leading-snug font-medium">
-                      {item.kind === 'food' ? '🍤 ' : ''}
-                      {item.breedName}{' '}
-                      {item.kind !== 'food' && item.gender ? GENDER_LABEL[item.gender] : ''}
-                    </p>
-                    <p className="text-muted-foreground text-xs">
-                      {item.quantity} {item.kind === 'food' ? 'ชิ้น' : TYPE_LABEL[item.type] || item.type}
-                      {item.freeQty ? ` (แถม ${item.freeQty})` : ''}
-                    </p>
+              {order.items?.map((item, i) => {
+                // ของแถมล้วนขึ้น "฿0" อ่านเหมือนร้านลืมใส่ราคา ไม่ใช่เหมือนของแถม
+                // ข้อความในไลน์ของบิลเดียวกันเขียนว่า "แถมฟรี" อยู่แล้ว ต้องพูดตรงกัน
+                const free = item.freeQty || 0;
+                const allFree = free >= item.quantity;
+                const paidQty = item.quantity - free;
+                const amount =
+                  item.price * Math.max(0, paidQty) - (item.discount || 0);
+
+                return (
+                  <div key={i} className="flex items-start justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="leading-snug font-medium">
+                        {allFree ? '🎁 ' : ''}
+                        {item.kind === 'food' ? '🍤 ' : ''}
+                        {item.breedName}{' '}
+                        {item.kind !== 'food' && item.gender ? GENDER_LABEL[item.gender] : ''}
+                      </p>
+                      <p className="text-muted-foreground text-xs">
+                        {item.quantity}{' '}
+                        {item.kind === 'food' ? 'ชิ้น' : TYPE_LABEL[item.type] || item.type}
+                        {/* แถมบางส่วนต้องบอกว่าจ่ายกี่ตัว ไม่งั้นราคากับจำนวนดูไม่สัมพันธ์กัน */}
+                        {free > 0 && !allFree ? ` (ซื้อ ${paidQty} + แถม ${free})` : ''}
+                      </p>
+                    </div>
+                    {allFree ? (
+                      <span className="text-success shrink-0 font-semibold">แถมฟรี</span>
+                    ) : (
+                      <span className="shrink-0 font-semibold tabular-nums">
+                        ฿{amount.toLocaleString()}
+                      </span>
+                    )}
                   </div>
-                  <span className="shrink-0 font-semibold tabular-nums">
-                    ฿
-                    {(
-                      item.price * Math.max(0, item.quantity - (item.freeQty || 0)) -
-                      (item.discount || 0)
-                    ).toLocaleString()}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <Separator className="my-4" />
@@ -991,6 +1005,15 @@ export default function PublicOrderPage() {
           <Card>
             <CardContent>
               <p className="text-sm font-medium">บิลนี้ถูกยกเลิกแล้ว ไม่ต้องชำระเงิน</p>
+              {/* ใบที่ถูกรวม บรรทัดแรกของหมายเหตุคือ "รวมเข้าบิล Bxxxx แล้ว"
+                  ซึ่งเป็นสิ่งเดียวที่ลูกค้าอยากรู้ตรงนี้ — ของเดิมอยู่ท้ายหน้า
+                  ต้องเลื่อนผ่านรายการทั้งใบถึงจะเจอว่าไปต่อที่ไหน
+                  (หมายเหตุเต็มยังขึ้นท้ายหน้าตามเดิม ไม่ได้ซ่อนอะไรเพิ่ม) */}
+              {order.note?.trim() && (
+                <p className="text-muted-foreground mt-1 text-sm">
+                  {order.note.trim().split('\n')[0]}
+                </p>
+              )}
             </CardContent>
           </Card>
         ) : hasSavedAddress ? (

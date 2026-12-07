@@ -1401,7 +1401,19 @@ export default function AdminPage() {
     let totalFish = 0;
     let totalFreeQty = 0; // จำนวนตัวที่แถมฟรี (แปลงคู่/ชุดเป็นตัวแล้ว)
     let totalFreeValue = 0; // มูลค่าของแถมฟรีรวม
+    // ส่วนลดอยู่สองที่ — ท้ายบิล (order.discount) กับรายตัว (item.discount)
+    // ท้ายบิลอย่างเดียวไม่ครบ และยอดขายก็หักไปแล้วทั้งคู่ จึงไม่มีที่ไหนบอกว่าลดไปเท่าไหร่
+    let totalDiscount = 0;
+    let discountedOrders = 0;
     allOrders.forEach((order) => {
+      const billDiscount = order.discount || 0;
+      const itemDiscount = (order.items ?? []).reduce(
+        (sum: number, item: OrderItem) => sum + (item.discount || 0),
+        0
+      );
+      totalDiscount += billDiscount + itemDiscount;
+      if (billDiscount + itemDiscount > 0) discountedOrders += 1;
+
       order.items?.forEach((item: OrderItem) => {
         if (item.kind === 'food') return; // อาหารไม่นับเป็นจำนวนปลา/ของแถม
         const mult = item.type === 'piece' ? 1 : item.type === 'pair' ? 2 : 3;
@@ -1507,6 +1519,8 @@ export default function AdminPage() {
       totalFish,
       totalFreeQty,
       totalFreeValue,
+      totalDiscount,
+      discountedOrders,
       totalFoodCost,
       totalFoodSales,
       // หักเงินที่คืนลูกค้าตอนปลาตายออกจากกำไร
@@ -2816,6 +2830,17 @@ export default function AdminPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-6">
+              {/* ลดไปเท่าไหร่ — ยอดขายหักส่วนลดไปแล้ว ตัวเลขนี้จึงไม่ได้บวกกลับเข้ายอด
+                  วางคู่กับของแถมเพราะเป็นของที่ให้ลูกค้าไปฟรีเหมือนกัน */}
+              <Stat
+                label="💸 ส่วนลดที่ลดไป"
+                value={`฿${dashboardStats.totalDiscount.toLocaleString()}`}
+                hint={
+                  dashboardStats.discountedOrders > 0
+                    ? `${dashboardStats.discountedOrders} บิล · หักจากยอดขายแล้ว`
+                    : 'ช่วงนี้ยังไม่ได้ลดใคร'
+                }
+              />
               <Stat
                 label="🎁 ของแถมฟรี"
                 value={`${dashboardStats.totalFreeQty} ตัว`}

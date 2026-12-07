@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Fish, MessageSquare, Package, Wallet } from 'lucide-react';
+import { AlertTriangle, Fish, Gift, MessageSquare, Package, Tag, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { supabase } from '@/lib/supabase';
@@ -27,6 +27,8 @@ interface OrderRow {
   created_at: string;
   total_fish: number | null;
   total_amount: number | null;
+  /** ส่วนลดท้ายบิล — ส่วนลดรายตัวอยู่ใน items ต้องบวกเองทั้งสองที่ */
+  discount: number | null;
   status: string | null;
   items: OrderItem[] | null;
 }
@@ -79,6 +81,32 @@ const weekOfMonth = (day: number) => Math.min(5, Math.floor((day - 1) / 7) + 1);
 
 const DAYS_IN_WEEK_SLOT = [7, 7, 7, 7, 3]; // สัปดาห์ 5 สั้นกว่าเพื่อน
 
+/**
+ * ส่วนที่ให้ลูกค้าไปฟรีในบิลหนึ่ง
+ *
+ * ส่วนลดอยู่สองที่ — ท้ายบิล (orders.discount) กับรายตัว (item.discount)
+ * หน้าบิลโชว์แยกกันเพราะคิดเงินต่างจังหวะ แต่คำถามของร้านคือ "ลดไปทั้งหมดกี่บาท"
+ * ถ้ารวมแค่ท้ายบิลจะขาดไป และร้านจะอ่านว่าลดน้อยกว่าที่ลดจริง
+ *
+ * ของแถมไม่ใช่ส่วนลด (ยอดบิลไม่ได้ลด) แต่เป็นปลาที่ออกจากร้านโดยไม่ได้เงิน
+ * จึงคิดเป็นเงินตามราคาขายไว้คนละก้อน ไม่เอาไปรวมกับส่วนลด
+ */
+const giveawayOf = (r: OrderRow) => {
+  let discount = Number(r.discount) || 0;
+  let freeValue = 0;
+  let freeFish = 0;
+
+  for (const item of r.items ?? []) {
+    discount += Number(item.discount) || 0;
+    const free = Number(item.freeQty) || 0;
+    if (free <= 0) continue;
+    freeValue += (Number(item.price) || 0) * free;
+    freeFish += countFish({ ...item, quantity: free });
+  }
+
+  return { discount, freeValue, freeFish };
+};
+
 export default function StatsPage() {
   const [rows, setRows] = useState<OrderRow[]>([]);
   const [quota, setQuota] = useState<Quota | null>(null);
@@ -92,7 +120,7 @@ export default function StatsPage() {
       // คือแนวโน้มข้ามเดือน แบ่งหน้าโหลดทีละช่วงจะอ่านแนวโน้มไม่ออก
       const { data, error } = await supabase
         .from('orders')
-        .select('created_at, total_fish, total_amount, status, items')
+        .select('created_at, total_fish, total_amount, discount, status, items')
         .order('created_at');
 
       if (error) {
@@ -119,7 +147,16 @@ export default function StatsPage() {
   const months = useMemo(() => {
     const acc = new Map<
       string,
-      { key: string; label: string; fish: number; baht: number; bills: number; weeks: number[] }
+      {
+        key: string;
+        label: string;
+        fish: number;
+        baht: number;
+        bills: number;
+        discount: number;
+        freeValue: number;
+        weeks: number[];
+      }
     >();
 
     for (const r of live) {
@@ -133,15 +170,20 @@ export default function StatsPage() {
           fish: 0,
           baht: 0,
           bills: 0,
+          discount: 0,
+          freeValue: 0,
           weeks: [0, 0, 0, 0, 0],
         });
       }
 
       const m = acc.get(key)!;
       const fish = r.total_fish || 0;
+      const given = giveawayOf(r);
       m.fish += fish;
       m.baht += Number(r.total_amount) || 0;
       m.bills += 1;
+      m.discount += given.discount;
+      m.freeValue += given.freeValue;
       m.weeks[weekOfMonth(day) - 1] += fish;
     }
 
@@ -161,6 +203,44 @@ export default function StatsPage() {
       return { week: i + 1, perDay: total / (days * months.length), total };
     });
   }, [months]);
+
+  /**
+   * ลดกับแถมไปเท่าไหร่แล้ว
+   *
+   * คิดเป็น % ของ "ยอดเต็ม" คือยอดที่เก็บได้บวกส่วนที่ให้ไป ไม่ใช่ % ของยอดที่เก็บได้
+   * ไม่งั้นตัวเลขจะดูน้อยกว่าความจริง เพราะส่วนที่ลดไปไม่ได้อยู่ในตัวหารแล้ว
+   */
+  const giveaway = useMemo(() => {
+    let discount = 0;
+    let freeValue = 0;
+    let freeFish = 0;
+    let discountedBills = 0;
+    let freeBills = 0;
+
+    for (const r of live) {
+      const given = giveawayOf(r);
+      discount += given.discount;
+      freeValue += given.freeValue;
+      freeFish += given.freeFish;
+      if (given.discount > 0) discountedBills += 1;
+      if (given.freeValue > 0) freeBills += 1;
+    }
+
+    const collected = live.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
+    const total = discount + freeValue;
+    const full = collected + total;
+
+    return {
+      discount,
+      freeValue,
+      freeFish,
+      discountedBills,
+      freeBills,
+      total,
+      pct: full > 0 ? (total / full) * 100 : 0,
+      avgDiscount: discountedBills > 0 ? Math.round(discount / discountedBills) : 0,
+    };
+  }, [live]);
 
   const breeds = useMemo(() => {
     // รวมชื่อที่ต่างกันแค่ตัวพิมพ์ใหญ่เล็กหรือช่องว่างเข้าด้วยกัน
@@ -214,6 +294,7 @@ export default function StatsPage() {
   const monthValue = (m: (typeof months)[number]) =>
     metric === 'fish' ? m.fish : metric === 'baht' ? m.baht : m.bills;
   const monthMax = Math.max(1, ...months.map(monthValue));
+  const giveMax = Math.max(1, ...months.map((m) => m.discount + m.freeValue));
 
   const recent = months.slice(-3);
   const recentAvgFish = recent.length
@@ -288,6 +369,87 @@ export default function StatsPage() {
                   label="สัปดาห์ที่ขายดีที่สุด"
                   value={bestWeek ? `สัปดาห์ ${bestWeek.week}` : '—'}
                 />
+              </CardContent>
+            </Card>
+
+            {/* ───────── ลดกับแถมไปเท่าไหร่ ───────── */}
+            <Card>
+              <CardContent className="space-y-4">
+                <div>
+                  <p className="font-medium">ลดกับแถมไปเท่าไหร่</p>
+                  <p className="text-muted-foreground text-xs">
+                    ส่วนลดท้ายบิลกับลดรายตัวรวมกัน · ของแถมคิดเป็นเงินตามราคาที่ตั้งขาย
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                  <Stat
+                    icon={Tag}
+                    label="ส่วนลดที่ให้ไป"
+                    value={`฿${giveaway.discount.toLocaleString()}`}
+                    hint={
+                      giveaway.discountedBills > 0
+                        ? `${giveaway.discountedBills} บิล · เฉลี่ย ฿${giveaway.avgDiscount.toLocaleString()}/บิล`
+                        : 'ยังไม่เคยลด'
+                    }
+                  />
+                  <Stat
+                    icon={Gift}
+                    label="มูลค่าของแถม"
+                    value={`฿${giveaway.freeValue.toLocaleString()}`}
+                    hint={
+                      giveaway.freeBills > 0
+                        ? `${giveaway.freeFish.toLocaleString()} ตัว จาก ${giveaway.freeBills} บิล`
+                        : 'ยังไม่เคยแถม'
+                    }
+                  />
+                  <Stat
+                    icon={Wallet}
+                    label="รวมที่ให้ไปฟรี"
+                    value={`฿${giveaway.total.toLocaleString()}`}
+                    hint={`${giveaway.pct.toFixed(1)}% ของยอดเต็ม`}
+                  />
+                </div>
+
+                <Separator />
+
+                {/* รายเดือน — ยอดรวมบอกไม่ได้ว่าเดือนไหนใจดีเกินตัว */}
+                <div className="space-y-2">
+                  {months.map((m) => {
+                    const total = m.discount + m.freeValue;
+                    return (
+                      <div key={m.key} className="flex items-center gap-3">
+                        <span className="text-muted-foreground w-14 shrink-0 text-xs">
+                          {m.label}
+                        </span>
+                        <div className="bg-muted flex h-5 flex-1 overflow-hidden rounded">
+                          <div
+                            className="bg-primary/70 h-full"
+                            style={{ width: `${(m.discount / giveMax) * 100}%` }}
+                            title={`ส่วนลด ฿${m.discount.toLocaleString()}`}
+                          />
+                          <div
+                            className="bg-success/60 h-full"
+                            style={{ width: `${(m.freeValue / giveMax) * 100}%` }}
+                            title={`ของแถม ฿${m.freeValue.toLocaleString()}`}
+                          />
+                        </div>
+                        <span className="w-16 shrink-0 text-right text-xs tabular-nums">
+                          {total > 0 ? `฿${total.toLocaleString()}` : '–'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="text-muted-foreground flex items-center gap-4 text-[11px]">
+                  <span className="flex items-center gap-1.5">
+                    <span className="bg-primary/70 size-2.5 rounded-sm" /> ส่วนลด
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="bg-success/60 size-2.5 rounded-sm" /> ของแถม
+                  </span>
+                </div>
               </CardContent>
             </Card>
 
@@ -480,10 +642,12 @@ function Stat({
   icon: Icon,
   label,
   value,
+  hint,
 }: {
   icon: typeof Fish;
   label: string;
   value: string;
+  hint?: string;
 }) {
   return (
     <div>
@@ -492,6 +656,7 @@ function Stat({
         {label}
       </p>
       <p className="mt-0.5 font-semibold tabular-nums">{value}</p>
+      {hint && <p className="text-muted-foreground mt-0.5 text-[11px]">{hint}</p>}
     </div>
   );
 }

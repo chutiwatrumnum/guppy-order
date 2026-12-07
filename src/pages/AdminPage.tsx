@@ -1822,6 +1822,25 @@ export default function AdminPage() {
     .map((o) => ({ ...o, days: daysSince(o.shippedAt) ?? 0 }))
     .sort((a, b) => b.days - a.days);
 
+  // บิลที่ค้าง "รอส่ง" นานเกินกว่าจะเป็นของที่ต้องแพ็คจริง
+  //
+  // ช่อง "รอส่ง" ถูกอ่านว่า "วันนี้ต้องแพ็คกี่กล่อง" แต่มันนับบิลเก่าที่ไม่เคยถูกปิดด้วย
+  // ของจริงมี 141 ใบที่ยังเป็นรอส่ง และ 131 ใบในนั้นเก่ากว่า 30 วันโดยไม่มีเลขพัสดุเลย
+  // — เป็นบิลยุคก่อนที่ร้านจะใช้ปุ่มสถานะ ไม่ใช่ของที่ยังไม่ได้ส่ง
+  //
+  // ไม่ไปแก้ข้อมูลให้เอง เพราะต้องให้ร้านตัดสินใจว่าบิลพวกนั้นได้เงินแล้วจริงไหม
+  // แต่ตัวเลขบนการ์ดต้องไม่โกหกว่ามีของรอแพ็คร้อยกว่ากล่องในระหว่างนี้
+  const STALE_PENDING_DAYS = 14;
+  const stalePending = allOrders
+    .filter(
+      (o) =>
+        o.status === 'pending' &&
+        !o.trackingNumber &&
+        (daysSince(o.created_at) ?? 0) >= STALE_PENDING_DAYS
+    )
+    .map((o) => ({ ...o, days: daysSince(o.created_at) ?? 0 }))
+    .sort((a, b) => b.days - a.days);
+
   // ใช้เวลาส่งเฉลี่ย — นับเฉพาะใบที่มีทั้งสองเวลาจริง
   const transitDays = allOrders
     .filter((o) => o.shippedAt && o.deliveredAt)
@@ -2750,7 +2769,15 @@ export default function AdminPage() {
             <section className="space-y-2.5">
               <h3 className="text-sm font-medium">การจัดส่ง</h3>
               <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-                <Stat label="📦 รอส่ง" value={shipOverview.pending} />
+                <Stat
+                  label="📦 รอส่ง"
+                  value={shipOverview.pending}
+                  hint={
+                    stalePending.length > 0
+                      ? `${stalePending.length} ใบค้างเกิน ${STALE_PENDING_DAYS} วัน`
+                      : undefined
+                  }
+                />
                 <Stat label="🚚 กำลังส่ง" value={shipOverview.shipped} />
                 <Stat label="✅ ถึงแล้ว" value={shipOverview.delivered} />
                 <Stat
@@ -2792,6 +2819,35 @@ export default function AdminPage() {
                     {stuckOrders.length > 6 && (
                       <p className="text-muted-foreground text-xs">
                         และอีก {stuckOrders.length - 6} ใบ
+                      </p>
+                    )}
+                  </div>
+                </Card>
+              )}
+
+              {/* ไม่ใช้สีเตือน — ไม่ใช่เรื่องที่ต้องรีบทำวันนี้เหมือนของที่ค้างกลางทาง
+                  แต่ต้องอยู่ติดกับตัวเลขที่มันทำให้เพี้ยน ไม่ใช่ซ่อนไว้หน้าอื่น */}
+              {stalePending.length > 0 && (
+                <Card className="bg-muted/40 p-3">
+                  <p className="text-sm font-medium">
+                    ค้าง "รอส่ง" เกิน {STALE_PENDING_DAYS} วัน ({stalePending.length})
+                  </p>
+                  <p className="text-muted-foreground mt-0.5 text-xs">
+                    ไม่มีเลขพัสดุและไม่เคยถูกปิด — ส่วนใหญ่เป็นบิลเก่าก่อนที่ร้านจะใช้ปุ่มสถานะ
+                    นับรวมอยู่ในช่อง "รอส่ง" ด้านบน
+                  </p>
+                  <div className="mt-2 space-y-1">
+                    {stalePending.slice(0, 6).map((o) => (
+                      <div key={o.id} className="flex items-baseline justify-between gap-2 text-sm">
+                        <span className="truncate">
+                          {o.orderNumber} · {o.customerName || '—'}
+                        </span>
+                        <span className="text-muted-foreground shrink-0">{o.days} วัน</span>
+                      </div>
+                    ))}
+                    {stalePending.length > 6 && (
+                      <p className="text-muted-foreground text-xs">
+                        และอีก {stalePending.length - 6} ใบ
                       </p>
                     )}
                   </div>

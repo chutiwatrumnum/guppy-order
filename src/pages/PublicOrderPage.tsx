@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import {
   Check,
   Copy,
+  ExternalLink,
   Loader2,
   MessageCircle,
   Pencil,
@@ -797,10 +798,12 @@ export default function PublicOrderPage() {
               <Button variant="success" size="lg" className="mt-4 w-full" onClick={finishOrder}>
                 <Check className="size-4" /> เสร็จสิ้น
               </Button>
+              {/* ไม่ได้แอดร้านไว้ = ไม่มีใครแจ้งอะไรให้ได้ หน้านี้เองก็ไม่รู้สถานะพัสดุ
+                  รู้แค่เลข — เดิมเขียนว่า "กลับมาดูสถานะได้ตลอด" ซึ่งทำให้ไม่ได้ */}
               <p className="text-muted-foreground mt-2 text-xs">
                 {linkedToLine
                   ? 'เมื่อจัดส่ง ระบบจะแจ้งเลขพัสดุให้ทางไลน์อัตโนมัติ'
-                  : 'เปิดลิงก์นี้กลับมาดูสถานะพัสดุได้ตลอดครับ'}
+                  : 'เปิดลิงก์นี้กลับมาดูเลขพัสดุได้ตลอดครับ แอดร้านไว้จะแจ้งให้อัตโนมัติ'}
               </p>
             </div>
           ) : (
@@ -893,6 +896,23 @@ export default function PublicOrderPage() {
                     )}
                   </button>
                 ))}
+                {/* เลขพัสดุเฉย ๆ ไม่ได้บอกว่าของอยู่ไหน และหน้านี้ก็ไม่รู้สถานะจริง
+                    (บอทเป็นคนถือ token ไปรษณีย์ หน้าเว็บถามเองไม่ได้)
+
+                    เว็บไปรษณีย์รับเลขทาง ?trackNumber= แล้วค้นให้เลย ไม่ต้องล็อกอิน
+                    และรับได้ถึง 10 เลขคั่นด้วย comma — บิลหลายกล่องจึงดูได้ในลิงก์เดียว
+
+                    สำคัญกับลูกค้าที่ยังไม่ได้แอดร้าน เพราะปุ่ม "พัสดุของฉัน" ในไลน์
+                    ก็ใช้ไม่ได้ ก่อนหน้านี้เขาจึงไม่มีทางรู้สถานะเลยนอกจากก๊อปเลขไปค้นเอง */}
+                <a
+                  href={`https://track.thailandpost.co.th/?trackNumber=${boxes.join(',')}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary mt-1 flex items-center gap-1.5 text-sm font-medium"
+                >
+                  เช็คสถานะที่เว็บไปรษณีย์ไทย
+                  <ExternalLink className="size-3.5" />
+                </a>
               </div>
             )}
           </CardContent>
